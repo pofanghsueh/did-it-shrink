@@ -1,0 +1,13 @@
+{
+  "name": "did-it-shrink",
+  "description": "Shows how much work 1% of your Codex or Claude Code limit buys, and whether that changed",
+  "owner": {
+    "name": "did-it-shrink contributors"
+  },
+  "plugins": [
+    {
+      "name": "did-it-shrink",
+      "source": "./"
+    }
+  ]
+}
