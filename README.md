@@ -84,6 +84,7 @@ December 2026, on one Mac. The rules were written before each test.
 | Codex: real use cut into stretches and compared, taking it that these limits did not change | No false alarm in 4,006 comparisons of 111 stretches |
 | Codex: the same with a cut by half put in | Seen in 93% of 992 comparisons with 15% used in each stretch, 64% of 2,652 with 10% |
 | Codex: the same with a cut by 30% | Seen in 83% of 90 comparisons with 30% used in each stretch, 29% of 992 with 15% |
+| Codex: figures that two paying users published in codex#68137, put into made-up logs | 50% less, by hand 52%. 78% less, by hand 78%. This checks the arithmetic, not their logs. |
 | Claude Code: value and `claude -p` factor fixed on two days, then checked on new use | **Just missed.** 3.04 points off while 26% was used. Our rule allowed 3.0. That is why it is experimental. |
 
 **These are small tests.** Codex was tested on two free accounts and Claude Code on one Pro account. The stretches overlap, so thousands of comparisons are worth much less than they sound, and nobody knows the rate of false alarms on other plans. If the tool gives a strange answer for yours, please open an issue with the output of `--share`.
@@ -95,6 +96,10 @@ December 2026, on one Mac. The rules were written before each test.
 - New models need a price in the script. Without one the tool says so and gives no verdict.
 - `claude -p` started inside the desktop app is logged as the app, not as `claude -p`. We do not know how it is counted. If it is counted as `claude -p`, your limit looks smaller than it is.
 - Limits for a single model, credits and extra usage are not covered.
+
+## Other tools
+
+[codex-usage-audit](https://github.com/pshlos46/codex-usage-audit) answers a similar question for Codex. It compares similar turns before and after a date, by model, effort and cache use. This tool compares whole limits from reset to reset, gives an error range, and also reads Claude Code logs.
 
 [ccusage](https://github.com/ccusage/ccusage) shows in detail what you used and what it would cost. Its README does not mention a comparison with your limit over time.
 
