@@ -63,8 +63,9 @@ The tool compares a period with the one before it. A period is the time between 
 | **Larger** | The same in the other direction. |
 | **No large cut** | The answer names the largest cut that is still possible, for example 22%. A smaller cut may have happened. |
 | **Cannot tell yet** | Not enough use, or a change too small to see. For Codex, 15% of the limit in each period was usually enough in our test to see a cut by half, and 30% to see a cut by 30%. For Claude Code only cuts of more than about 26% can be seen at all. |
+| **Cannot tell: used elsewhere** | 1% matches less than a tenth of the work of the period before. That is more likely use outside these logs than a cut. |
 
-What else makes 1% look smaller: use on another computer or in the chat apps, a change of plan, or a promotion that ended. The tool cannot see these.
+What else makes 1% look smaller: use on another computer or in the chat apps, a change of plan, or a promotion that ended. The tool cannot see these. **On some paid plans ChatGPT and Codex share one limit**, so ChatGPT use makes Codex look worse. The cleanest comparison is between periods in which you used almost only Codex.
 
 ## How it works
 
