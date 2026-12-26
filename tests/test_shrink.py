@@ -113,6 +113,15 @@ class Codex(Case):
         self.real_report(NOW - 5 * DAY, NOW - DAY); got = self.only()['latest']; self.assertEqual(got['compared']['verdict'], 'smaller'); self.assertAlmostEqual(got['compared']['change'][1], -.52, delta=.04)
         self.assertAlmostEqual(self.only()['periods'][0]['size'][1], 3075.03 / 12 * d.CREDIT, delta=.6)
 
+    def test_numbers_of_a_second_real_report(self):
+        """A Plus user in openai/codex#68137: tokens for the first 30% of three weekly limits. They worked out about 78% less from the first to the last."""
+        for i, (given, cached, out) in enumerate(((117_502_158, 116_108_928, 265_665), (91_584_215, 90_212_206, 222_959), (22_635_876, 22_263_172, 72_168))):
+            start = NOW - (3 - i) * WEEK; records = [dict(timestamp=stamp(start), type='turn_context', payload=dict(model='gpt-6.2-sol'))]
+            for percent, use in ((0, (0, 0, 0)), (30, (given, cached, out))):
+                records.append(dict(timestamp=stamp(start + percent * HOUR), type='event_msg', payload=dict(type='token_count', info=dict(total_token_usage=dict(total_tokens=use[0] + use[2]), last_token_usage=dict(input_tokens=use[0], cached_input_tokens=use[1], output_tokens=use[2])), rate_limits=dict(limit_id='codex', plan_type='plus', primary=dict(used_percent=percent, window_minutes=10080, resets_at=start + WEEK)))))
+            self.log(self.codex / 'sessions' / '2026' / f'rollout-plus-{i}.jsonl', records)
+        first, second, last = self.only()['periods']; self.assertAlmostEqual(last['size'][1] / first['size'][1] - 1, -.78, delta=.01); self.assertEqual(last['compared']['verdict'], 'smaller')
+
     def test_broken_and_empty_logs(self):
         self.assertEqual(self.look()['limits'], []); path = self.codex / 'sessions' / 'rollout-x.jsonl'; path.parent.mkdir(parents=True); path.write_text('{"type":"token_count"\n[1]\n{"payload":null,"type":"turn_context"}\n{"timestamp":"2026-12-20T00:00:00Z","payload":{"type":"token_count","info":null,"rate_limits":null}}\n'); os.utime(path, (NOW, NOW)); self.assertEqual(self.look()['limits'], [])
 
