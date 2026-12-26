@@ -36,6 +36,7 @@ SPEED = {'fast': {'gpt-6.3-astra': 2, 'gpt-6.2-astra': 2, 'gpt-6.2-sol': 2, 'gpt
 # `claude -p` and the Agent SDK use a limit up faster than the app and the terminal do, for the same tokens. Anthropic does not
 # publish a factor. Users measured 1.8 to 2.9: https://github.com/anthropics/claude-code/issues/97074
 HEADLESS = (1.8, 2.4, 2.9)
+ELSEWHERE = 10    # when 1% buys this many times less than before, the limit was most likely used outside these logs
 LEAST = 10        # percentage points a period must cover
 SLACK = 1.0       # readings are whole numbers and can arrive out of order
 # API prices do not explain the percentages perfectly. The range is never narrower than this share of the result.
@@ -241,6 +242,7 @@ def usable(p): return p['size'] and p['points'] >= LEAST and not p['unknown'] an
 def compare(old, new):
     """The change in what 1% buys, as (lowest, best, highest), with a verdict."""
     a, b = old['size'], new['size']; change = b[0] / a[2] - 1, b[1] / a[1] - 1, b[2] / a[0] - 1
+    if change[1] < 1 / ELSEWHERE - 1 or change[1] > ELSEWHERE - 1: return dict(change=change, verdict='used elsewhere')
     return dict(change=change, verdict='smaller' if change[2] < 0 else 'larger' if change[0] > 0 else 'no large change' if change[0] > -.3 and change[2] < .45 else 'cannot tell')
 
 
@@ -255,8 +257,8 @@ def examine(days=60, tools=('codex', 'claude'), now=None, also=()):
     for (tool, minutes, plan), ps in limits.items():
         before = None
         for p in ps:
-            p['compared'] = compare(before, p) if usable(p) and before else None
-            if usable(p): before = p
+            p['compared'] = compare(before, p) if usable(p) and before else None; p['before'] = dict(points=before['points']) if before else None
+            if usable(p) and not (p['compared'] and p['compared']['verdict'] == 'used elsewhere' and p['compared']['change'][1] < 0): before = p
         out.append(dict(tool=tool, minutes=minutes, plan=plan, periods=ps, latest=next((p for p in reversed(ps) if usable(p)), None)))
     return dict(limits=out, notes=notes, prices_read=PRICES_READ, days=days)
 
@@ -275,7 +277,9 @@ def answer(limit):
     new = limit['latest']
     if not new: return f'Not enough use yet. At least {LEAST}% of the limit must have been used between two readings.' if not any(p['unknown'] for p in limit['periods']) else 'Cannot tell: no price known for ' + ', '.join(sorted({u for p in limit['periods'] for u in p['unknown']})) + '. Look for a newer version of this tool.'
     if not new['compared']: return f'1% buys about {money(new["size"][1])} of work. There is no earlier period to compare with yet.'
-    c = new['compared']; low, best, high = c['change']; span = f'between {percent(low)} and {percent(high)}'
+    c = new['compared']; low, best, high = c['change']
+    if c['verdict'] == 'used elsewhere': return f'Cannot tell. The logs of this computer show too little work for the {(new if best < 0 else new["before"])["points"]:.0f}% that was used in one of the two periods. Most of it was probably used elsewhere, for example in ChatGPT, in a chat app or on another computer.'
+    span = f'between {percent(low)} and {percent(high)}'
     return {'smaller': f'SMALLER. 1% now buys {percent(best)} than in the period before ({span}).', 'larger': f'Larger. 1% now buys {percent(best)} than in the period before ({span}).',
             'no large change': f'No large cut. Measured: {percent(best)} than in the period before, and anything {span} is possible. So a cut of more than {abs(min(low, 0)):.0%} is ruled out.',
             'cannot tell': f'Cannot tell yet. The change is somewhere {span}. ' + ('It gets clearer with more use: 15% of the limit in both periods is usually enough to see a cut by half, 30% to see a cut by 30%.' if limit['tool'] == 'Codex' else 'For Claude Code, only a cut of more than about 26% can be seen at all.')}[c['verdict']]
@@ -286,7 +290,7 @@ def table(limit, last=8):
     for p in limit['periods'][-last:]:
         ok, c = usable(p), p['compared']; s = p['size']
         body.append([day(p['start']), money(s[1]) if ok else '-', f'{money(s[0])} to {money(s[2])}' if ok else ('no price for ' + ', '.join(p['unknown']) if p['unknown'] else 'too little use'), tokens_text(p['tokens_per_point']) if ok else '-', money(s[1] * 100) if ok else '-',
-                     f'{p["points"]:.0f}%' + (f' in {p["windows"]} windows' if p['windows'] > 1 else ''), {'smaller': 'SMALLER', 'larger': 'larger', 'no large change': 'no large one', 'cannot tell': 'cannot tell'}[c['verdict']] if c else '-',
+                     f'{p["points"]:.0f}%' + (f' in {p["windows"]} windows' if p['windows'] > 1 else ''), {'smaller': 'SMALLER', 'larger': 'larger', 'no large change': 'no large one', 'cannot tell': 'cannot tell', 'used elsewhere': 'used elsewhere?'}[c['verdict']] if c else '-',
                      ', '.join(f'{k} {v:.0%}' for k, v in p['mix'][:3]) or '-'])
     return head, body
 
@@ -294,7 +298,7 @@ def table(limit, last=8):
 def title(limit): return f'{limit["tool"]}, {limit_name(limit["minutes"])}' + (f' ({limit["plan"]} plan)' if limit['plan'] else '') + (' (experimental)' if limit['tool'] == 'Claude Code' else '')
 
 
-CAREFUL = ('"Buys" means the work in the logs of this computer at official API prices. Use on other devices or in the chat apps is not in these logs and makes 1% look smaller (--also adds another computer). '
+CAREFUL = ('"Buys" means the work in the logs of this computer at official API prices. Use on other devices or in the chat apps is not in these logs and makes 1% look smaller (--also adds another computer). On some paid plans ChatGPT and Codex share one limit, so chats count too. '
            'A plan change or the end of a promotion also changes it. Rule these out before you call it a cut.')
 HEADLESS_NOTE = 'Work through `claude -p` or the Agent SDK uses a limit up faster, by 1.8 to 2.9 times as measured by users. The range includes this.'
 

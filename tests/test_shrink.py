@@ -62,6 +62,14 @@ class Codex(Case):
     def test_half_the_limit(self):
         c = self.two_weeks(5)['latest']['compared']; self.assertEqual(c['verdict'], 'smaller'); self.assertAlmostEqual(c['change'][1], -.5, delta=.04)
 
+    def test_use_outside_the_logs_is_not_called_a_cut(self):
+        """A Plus user in openai/codex#68137: 815k tokens for 1%, then 4k. Most of the limit went to ChatGPT."""
+        l = self.two_weeks(.1); self.assertEqual(l['latest']['compared']['verdict'], 'used elsewhere'); text = d.report(self.look()); self.assertIn('used elsewhere', text); self.assertNotIn('SMALLER', text)
+
+    def test_a_period_used_elsewhere_is_no_measure_for_the_next(self):
+        self.codex_log(NOW - 3 * WEEK, NOW - 2 * WEEK, 10, 60); self.codex_log(NOW - 2 * WEEK + HOUR, NOW - WEEK + HOUR, .1, 60); self.codex_log(NOW - WEEK + 2 * HOUR, NOW + 2 * HOUR, 5, 60)
+        self.assertEqual([p['compared'] and p['compared']['verdict'] for p in self.only()['periods']], [None, 'used elsewhere', 'smaller'])
+
     def test_larger_limit(self): self.assertEqual(self.two_weeks(15)['latest']['compared']['verdict'], 'larger')
 
     def test_little_use_gives_no_verdict(self):
