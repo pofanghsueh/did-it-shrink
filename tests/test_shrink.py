@@ -70,6 +70,28 @@ class Codex(Case):
         self.codex_log(NOW - 3 * WEEK, NOW - 2 * WEEK, 10, 60); self.codex_log(NOW - 2 * WEEK + HOUR, NOW - WEEK + HOUR, .1, 60); self.codex_log(NOW - WEEK + 2 * HOUR, NOW + 2 * HOUR, 5, 60)
         self.assertEqual([p['compared'] and p['compared']['verdict'] for p in self.only()['periods']], [None, 'used elsewhere', 'smaller'])
 
+    def with_breaks(self, size, added, to=40, days=0):
+        """Every 10 points of Codex use a break of three hours, in which `added` points are used elsewhere."""
+        start, used = NOW - WEEK + HOUR + days * DAY, 0
+        for i in range(to // 10):
+            self.codex_log(start + i * 6 * HOUR, NOW + HOUR, size, used + 10, frm=used, name=f'{days}-{i}'); used += 10 + added
+
+    def test_points_added_in_breaks_are_not_called_a_cut(self):
+        """Asked by pshlos46 in openai/codex#68137: how much does the first reading after a long break change?"""
+        self.codex_log(NOW - 2 * WEEK, NOW - WEEK, 10, 60); self.with_breaks(10, 6); l = self.only(); p = l['latest']
+        self.assertEqual(p['compared']['verdict'], 'no large change'); self.assertAlmostEqual(p['size'][1], 10 * d.CREDIT, delta=.04); self.assertAlmostEqual(p['away'], 18, delta=2); self.assertIn('of it in breaks', d.report(self.look())); self.assertIn('counted late', d.share(self.look()))
+
+    def test_a_cut_is_seen_in_spite_of_breaks(self):
+        self.codex_log(NOW - 2 * WEEK, NOW - WEEK, 10, 60); self.with_breaks(5, 6); self.assertEqual(self.only()['latest']['compared']['verdict'], 'smaller')
+
+    def test_breaks_without_use_elsewhere_change_nothing(self):
+        self.with_breaks(10, 0); p = self.only()['latest']; self.assertEqual(p['away'], 0); self.assertAlmostEqual(p['size'][1], 10 * d.CREDIT, delta=.02); self.assertNotIn('in breaks', d.report(self.look()))
+
+    def test_use_that_is_nearly_all_in_breaks_gives_no_verdict(self):
+        self.codex_log(NOW - 2 * WEEK, NOW - WEEK, 10, 60)
+        for i in range(4): self.codex_log(NOW - WEEK + HOUR + i * 6 * HOUR, NOW + HOUR, 10, 12 * i + 1, frm=12 * i, name=f'x{i}')
+        self.assertIsNone(self.only()['periods'][-1]['compared'])
+
     def test_larger_limit(self): self.assertEqual(self.two_weeks(15)['latest']['compared']['verdict'], 'larger')
 
     def test_little_use_gives_no_verdict(self):
@@ -113,7 +135,7 @@ class Codex(Case):
             records, before, whole = [dict(timestamp=stamp(start), type='turn_context', payload=dict(model='gpt-6.3-astra'))], 0, fresh + cached + out
             for i, (percent, total) in enumerate(zip((0, 5, 10, 12), (0, *readings))):
                 part = (total - before) / whole; before = total; use = dict(input_tokens=round((fresh + cached) * part), cached_input_tokens=round(cached * part), output_tokens=round(out * part))
-                records.append(dict(timestamp=stamp(start + i * HOUR), type='event_msg', payload=dict(type='token_count', info=dict(total_token_usage=dict(total_tokens=total), last_token_usage=use), rate_limits=dict(limit_id='codex', plan_type='prolite', primary=dict(used_percent=percent, window_minutes=10080, resets_at=start + WEEK)))))
+                records.append(dict(timestamp=stamp(start + i * HOUR / 2), type='event_msg', payload=dict(type='token_count', info=dict(total_token_usage=dict(total_tokens=total), last_token_usage=use), rate_limits=dict(limit_id='codex', plan_type='prolite', primary=dict(used_percent=percent, window_minutes=10080, resets_at=start + WEEK)))))
             self.n += 1; self.log(self.codex / 'sessions' / '2026' / f'rollout-real-{self.n}.jsonl', records)
 
     def test_numbers_of_a_real_report(self):
@@ -126,7 +148,7 @@ class Codex(Case):
         for i, (given, cached, out) in enumerate(((117_502_158, 116_108_928, 265_665), (91_584_215, 90_212_206, 222_959), (22_635_876, 22_263_172, 72_168))):
             start = NOW - (3 - i) * WEEK; records = [dict(timestamp=stamp(start), type='turn_context', payload=dict(model='gpt-6.2-sol'))]
             for percent, use in ((0, (0, 0, 0)), (30, (given, cached, out))):
-                records.append(dict(timestamp=stamp(start + percent * HOUR), type='event_msg', payload=dict(type='token_count', info=dict(total_token_usage=dict(total_tokens=use[0] + use[2]), last_token_usage=dict(input_tokens=use[0], cached_input_tokens=use[1], output_tokens=use[2])), rate_limits=dict(limit_id='codex', plan_type='plus', primary=dict(used_percent=percent, window_minutes=10080, resets_at=start + WEEK)))))
+                records.append(dict(timestamp=stamp(start + percent * 60), type='event_msg', payload=dict(type='token_count', info=dict(total_token_usage=dict(total_tokens=use[0] + use[2]), last_token_usage=dict(input_tokens=use[0], cached_input_tokens=use[1], output_tokens=use[2])), rate_limits=dict(limit_id='codex', plan_type='plus', primary=dict(used_percent=percent, window_minutes=10080, resets_at=start + WEEK)))))
             self.log(self.codex / 'sessions' / '2026' / f'rollout-plus-{i}.jsonl', records)
         first, second, last = self.only()['periods']; self.assertAlmostEqual(last['size'][1] / first['size'][1] - 1, -.78, delta=.01); self.assertEqual(last['compared']['verdict'], 'smaller')
 
