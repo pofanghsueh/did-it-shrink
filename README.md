@@ -65,13 +65,15 @@ The tool compares a period with the one before it. A period is the time between 
 | **Cannot tell yet** | Not enough use, or a change too small to see. For Codex, 15% of the limit in each period was usually enough in our test to see a cut by half, and 30% to see a cut by 30%. For Claude Code only cuts of more than about 26% can be seen at all. |
 | **Cannot tell: used elsewhere** | 1% matches less than a tenth of the work of the period before. That is more likely use outside these logs than a cut. |
 
-What else makes 1% look smaller: use on another computer or in the chat apps, a change of plan, or a promotion that ended. The tool cannot see these. **On some paid plans ChatGPT and Codex share one limit**, so ChatGPT use makes Codex look worse. The cleanest comparison is between periods in which you used almost only Codex.
+What else makes 1% look smaller: use on another computer or in the chat apps, a change of plan, or a promotion that ended. The tool cannot see these, except for one part: points that are added while Codex gives no reply for an hour or longer. If that is more than 5% of the points in a period, they are left out, and the column "used" says how many came in breaks. **On some paid plans ChatGPT and Codex share one limit**, so ChatGPT use at the same time as Codex makes Codex look worse. The cleanest comparison is between periods in which you used almost only Codex.
 
 ## How it works
 
 Tokens do not cost the same. A cached token can cost a twentieth of a new one, and models differ a lot. So the tool counts every reply at the official API price and compares the sum with the percentages in the logs.
 
 The result is one number: what 1% buys. Its range holds every value that fits the readings almost as well as the best one, with a largest error of at most one more percentage point. Percentages are whole numbers and can arrive out of order, so more than one value fits. The range is never narrower than 5% to each side for Codex and 15% for Claude Code, because prices do not explain the percentages perfectly. It is not a statistical confidence interval.
+
+If Codex points were added in breaks, the time before and after each break gets its own starting point. Then use elsewhere during the break does not count as work of Codex. The price for this is a wider range. Points in breaks can also be points that the company counted late. In that case 1% looks a little larger than it is.
 
 It also counts higher speeds in Codex and the higher price of long Haiku 5.5 prompts. Work through `claude -p` or the Agent SDK uses a Claude limit up 1.8 to 2.9 times as fast, as measured by users in claude-code#97074. Anthropic has not published a factor. The tool counts such work 2.4 times, and the range covers 1.8 to 2.9. If most of your work runs that way in one period and not in the other, expect "Cannot tell yet".
 
@@ -85,6 +87,7 @@ December 2026, on one Mac. The rules were written before each test.
 | Codex: real use cut into stretches and compared, taking it that these limits did not change | No false alarm in 4,006 comparisons of 111 stretches |
 | Codex: the same with a cut by half put in | Seen in 93% of 992 comparisons with 15% used in each stretch, 64% of 2,652 with 10% |
 | Codex: the same with a cut by 30% | Seen in 83% of 90 comparisons with 30% used in each stretch, 29% of 992 with 15% |
+| Codex: real use of 20 to 90 points with 2 to 25 points added in made-up breaks | The true value was in the range in all 480 cases, with no false alarm. Version 0.1.1 had it in 21% and raised a false alarm in 39%. A cut by half was seen in 98 to 100% with 50 points or more of own use, in 40 to 82% with 20 points |
 | Codex: figures that two paying users published in codex#68137, put into made-up logs | 50% less, by hand 52%. 78% less, by hand 78%. This checks the arithmetic, not their logs. |
 | Claude Code: value and `claude -p` factor fixed on two days, then checked on new use | **Just missed.** 3.04 points off while 26% was used. Our rule allowed 3.0. That is why it is experimental. |
 

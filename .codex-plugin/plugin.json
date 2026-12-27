@@ -1,6 +1,6 @@
 {
   "name": "did-it-shrink",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Shows how much work 1% of your Codex or Claude Code limit buys, and whether that changed",
   "author": {
     "name": "did-it-shrink contributors"
