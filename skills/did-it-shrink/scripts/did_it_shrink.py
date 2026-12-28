@@ -40,6 +40,8 @@ ELSEWHERE = 10    # when 1% buys this many times less than before, the limit was
 LEAST = 10        # percentage points a period must cover
 BREAK = 3600      # seconds without a reply in Codex. Points that are added in a break were not used by the replies in these logs
 AWAY = .05        # share of the points that may come in breaks before the time before and after a break is measured apart
+MOST = .8         # one or two breaks with this share of the points from all breaks are named, if it is at least
+FEW = 5           # this many points: readings are whole numbers, so one or two points can be rounding
 SLACK = 1.0       # readings are whole numbers and can arrive out of order
 # API prices do not explain the percentages perfectly. The range is never narrower than this share of the result.
 LEAST_ERROR = {'Codex': .05, 'Claude Code': .15}
@@ -172,8 +174,8 @@ def windows(tool, events):
             if full: w['use'] = [e for e in w['use'] if e['t'] <= full]
             if tool == 'Claude Code': w['readings'].insert(0, (start - 1, 0))   # a window starts at zero
             w['points'] = max(p for _, p in w['readings']) - min(p for _, p in w['readings'])
-            parts = stretches(w['readings']) if tool == 'Codex' else [w['readings']]; w['away'] = away(parts)
-            if w['away'] <= AWAY * w['points']: parts = [w['readings']]; w['away'] = 0
+            parts = stretches(w['readings']) if tool == 'Codex' else [w['readings']]; w['breaks'] = breaks(parts); w['away'] = sum(b[0] for b in w['breaks'])
+            if w['away'] <= AWAY * w['points']: parts = [w['readings']]; w['breaks'] = []; w['away'] = 0
             times_used = [e['t'] for e in w['use']]; w['xy'] = []
             for f in range(3):
                 total = [0]
@@ -192,13 +194,19 @@ def stretches(readings):
     return out
 
 
-def away(parts):
-    """The points that were added in the breaks: from the highest reading before a break to the first one after it."""
-    points, top = 0, None
-    for part in parts:
-        if top is not None: points += max(0, part[0][1] - top)
-        top = max(p for _, p in part) if top is None else max(top, max(p for _, p in part))
-    return points
+def breaks(parts):
+    """For each break the points that were added in it, and when it began and ended. They count from the highest reading before the break to the first one after it."""
+    out, top = [], None
+    for i, part in enumerate(parts):
+        if i: out.append((max(0, part[0][1] - top), parts[i - 1][-1][0], part[0][0]))
+        top = max([p for _, p in part] + ([] if top is None else [top]))
+    return out
+
+
+def few(found):
+    """The one or two breaks that hold most of the points, if there are at least twice as many breaks. Largest first."""
+    order = sorted(found, key=lambda b: -b[0]); least = max(FEW, MOST * sum(b[0] for b in order))
+    return next((order[:n] for n in (1, 2) if len(order) >= 2 * n and sum(b[0] for b in order[:n]) >= least), [])
 
 
 def thin(xy):
@@ -253,7 +261,7 @@ def periods(all_windows):
         cost = sum(mix.values()); doubt = sum(e['unknown'] for e in use); sizes = [measure(tool, [g for w in ws for g in w['xy'][f]]) for f in range(3)] if cost else [None]
         size = (min(s[0] for s in sizes), sizes[1][1], max(s[2] for s in sizes)) if all(sizes) else None
         first = min(e['t'] for e in use) if use else ws[0]['start']
-        out.append(dict(tool=tool, minutes=minutes, plan=plan, start=first, windows=len(ws), points=sum(w['points'] for w in ws), away=sum(w['away'] for w in ws), tokens=tokens, size=size, tokens_per_point=size[1] * tokens / sum(e['cost'][0] for e in use) if size and sum(e['cost'][0] for e in use) else None,
+        out.append(dict(tool=tool, minutes=minutes, plan=plan, start=first, windows=len(ws), points=sum(w['points'] for w in ws), away=sum(w['away'] for w in ws), breaks=[b for w in ws for b in w['breaks']], tokens=tokens, size=size, tokens_per_point=size[1] * tokens / sum(e['cost'][0] for e in use) if size and sum(e['cost'][0] for e in use) else None,
                         mix=[(k, v / cost) for k, v in mix.most_common() if v / cost >= .01] if cost else [], unknown=sorted({e['label'] for e in use if e['unknown']}) if doubt > UNKNOWN * (cost + doubt) else [],
                         versions=sorted({e['version'] for e in use if e['version']})))
     return out
@@ -290,6 +298,7 @@ def examine(days=60, tools=('codex', 'claude'), now=None, also=()):
 
 def money(x): return f'${x:,.0f}' if x >= 99.5 else f'${x:.2f}' if x >= .995 else f'${x:.3f}' if x >= .0995 else f'${x:.4f}'
 def day(t): return datetime.datetime.fromtimestamp(t).strftime('%d %b %Y').lstrip('0')
+def clock(t): return datetime.datetime.fromtimestamp(t).strftime('%d %b %H:%M').lstrip('0')
 def limit_name(m): return {300: '5-hour limit', 10080: 'weekly limit', 43200: '30-day limit'}.get(m) or (f'{m // 1440}-day limit' if m >= 1440 else f'{m / 60:g}-hour limit')
 def percent(x): return f'{abs(x):.0%} ' + ('less' if x < 0 else 'more')
 def tokens_text(n): return f'{n / 1e6:.1f}M' if n >= 1e6 else f'{n / 1e3:.0f}k'
@@ -318,6 +327,15 @@ def table(limit, last=8):
     return head, body
 
 
+def few_text(limit, times, last=8):
+    """Says when most of the points from breaks came in only one or two of them. The times stay on this computer."""
+    out = []
+    for p in limit['periods'][-last:]:
+        top = few(p['breaks'])
+        if top: out.append(f'Since {day(p["start"])}, {sum(b[0] for b in top):.0f} of the {p["away"]:.0f}% in breaks came in only {len(top)} of {len(p["breaks"])} breaks' + (': ' + ' and '.join(f'{b[0]:.0f}% between {clock(b[1])} and {clock(b[2])}' for b in top) + '. What else did you use then?' if times else '.'))
+    return out
+
+
 def title(limit): return f'{limit["tool"]}, {limit_name(limit["minutes"])}' + (f' ({limit["plan"]} plan)' if limit['plan'] else '') + (' (experimental)' if limit['tool'] == 'Claude Code' else '')
 
 
@@ -331,7 +349,7 @@ def report(s):
     out = []
     for limit in s['limits']:
         head, body = table(limit); wide = [max(len(str(r[i])) for r in [head] + body) for i in range(len(head))]
-        out += [title(limit), '  ' + answer(limit), ''] + ['  ' + '  '.join(str(c).ljust(w) for c, w in zip(r, wide)).rstrip() for r in [head] + body] + ['']
+        out += [title(limit), '  ' + answer(limit), ''] + ['  ' + '  '.join(str(c).ljust(w) for c, w in zip(r, wide)).rstrip() for r in [head] + body] + [''] + [x for t in few_text(limit, True) for x in ('  ' + t, '')]
     if any(p['away'] for l in s['limits'] for p in l['periods']): out.append(AWAY_NOTE)
     if s['limits']: out.append(CAREFUL)
     if any('claude -p' in k for l in s['limits'] for p in l['periods'] for k, _ in p['mix']): out.append(HEADLESS_NOTE)
@@ -342,7 +360,7 @@ def share(s):
     out = []
     for limit in s['limits']:
         head, body = table(limit); versions = [v for p in limit['periods'] for v in p['versions']]
-        out += [f'**{title(limit)}:** {answer(limit)}', '', '| ' + ' | '.join(head) + ' |', '|' + ' --- |' * len(head)] + ['| ' + ' | '.join(map(str, r)) + ' |' for r in body] + ['']
+        out += [f'**{title(limit)}:** {answer(limit)}', '', '| ' + ' | '.join(head) + ' |', '|' + ' --- |' * len(head)] + ['| ' + ' | '.join(map(str, r)) + ' |' for r in body] + [''] + [x for t in few_text(limit, False) for x in (t, '')]
         if versions: out += [f'Versions: {versions[0]}' + (f' to {versions[-1]}' if versions[-1] != versions[0] else '') + '.', '']
     if any(p['away'] for l in s['limits'] for p in l['periods'][-8:]): out += [AWAY_NOTE, '']
     out += [CAREFUL + (' ' + HEADLESS_NOTE if any('claude -p' in r for r in out) else ''), '', f'Measured with [did-it-shrink](https://github.com/pofanghsueh/did-it-shrink), prices read {s["prices_read"]}.']
