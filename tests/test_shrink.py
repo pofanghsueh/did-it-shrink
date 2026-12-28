@@ -81,6 +81,21 @@ class Codex(Case):
         self.codex_log(NOW - 2 * WEEK, NOW - WEEK, 10, 60); self.with_breaks(10, 6); l = self.only(); p = l['latest']
         self.assertEqual(p['compared']['verdict'], 'no large change'); self.assertAlmostEqual(p['size'][1], 10 * d.CREDIT, delta=.04); self.assertAlmostEqual(p['away'], 18, delta=2); self.assertIn('of it in breaks', d.report(self.look())); self.assertIn('counted late', d.share(self.look()))
 
+    def test_one_or_two_breaks_with_most_of_the_points_are_named(self):
+        """Asked by pshlos46 in openai/codex#68137: 33 of 35 points came in only two of the breaks."""
+        start, used = NOW - WEEK + HOUR, 0
+        for i, added in enumerate([16, 1, 17, 0, 1, 0]): self.codex_log(start + i * 6 * HOUR, NOW + HOUR, 10, used + 8, frm=used, name=f'few-{i}'); used += 8 + added
+        p = self.only()['latest']; self.assertEqual(len(p['breaks']), 5); top = d.few(p['breaks']); self.assertEqual(len(top), 2); self.assertGreaterEqual(top[0][0], top[1][0]); self.assertAlmostEqual(sum(b[0] for b in top), 33, delta=2)
+        text, shared = d.report(self.look()), d.share(self.look()); self.assertIn('came in only 2 of 5 breaks', text); self.assertIn(d.clock(top[0][1]), text); self.assertIn('What else did you use then?', text)
+        self.assertIn('came in only 2 of 5 breaks', shared)
+        for b in p['breaks']: self.assertNotIn(d.clock(b[1]), shared); self.assertNotIn(d.clock(b[2]), shared)
+
+    def test_points_spread_over_the_breaks_are_not_called_few(self): self.with_breaks(10, 6); self.assertNotIn('came in only', d.report(self.look()))
+
+    def test_few(self):
+        f = lambda *points: [b[0] for b in d.few([(x, 0, 0) for x in points])]
+        self.assertEqual(f(), []); self.assertEqual(f(0, 0, 0), []); self.assertEqual(f(4, 0), []); self.assertEqual(f(9), []); self.assertEqual(f(9, 9), []); self.assertEqual(f(9, 0), [9]); self.assertEqual(f(9, 8, 0), []); self.assertEqual(f(16, 1, 17, 0, 1), [17, 16]); self.assertEqual(f(5, 5, 5, 5, 5), [])
+
     def test_a_cut_is_seen_in_spite_of_breaks(self):
         self.codex_log(NOW - 2 * WEEK, NOW - WEEK, 10, 60); self.with_breaks(5, 6); self.assertEqual(self.only()['latest']['compared']['verdict'], 'smaller')
 
