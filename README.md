@@ -88,7 +88,7 @@ With made-up numbers:
 
 On three days the page shows the same number of units for each credit of work in the logs. On 8 December it shows almost twice as much, so at least 49% of that day happened somewhere else.
 
-Two or more days must agree, or the tool says that it cannot tell. **This is new and was checked on one free account only.** On that account two days fit exactly, both with the same model. If you have a paid plan, please [tell us](https://github.com/pofanghsueh/did-it-shrink/issues/new) whether your days fit. As far as we know, normal ChatGPT chats are not on that page, and it can be up to six hours late.
+Two or more days must agree, or the tool says that it cannot tell. **This is new and was checked on one free account only.** On that account two days fit exactly, both with the same model. If you have a paid plan, please [tell us](https://github.com/pofanghsueh/did-it-shrink/issues/new) whether your days fit. As far as we know, normal ChatGPT chats are not on that page, and it can be up to six hours late. Its days are in UTC.
 
 ## How it works
 

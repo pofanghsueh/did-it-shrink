@@ -191,7 +191,7 @@ class Elsewhere(Case):
         a, b, c = self.days(20, 5, 11); found, text = self.check({a: 100, b: 25, c: 55}); self.assertEqual({v[0] for v in found.values()}, {'same'}); self.assertIn('No sign of other Codex or Work use', text)
 
     def test_the_share_from_elsewhere_is_found(self):
-        a, b, c = self.days(20, 5, 11); found, text = self.check({a: 40, b: 100, c: 22}); self.assertEqual(found[b][0], 'elsewhere'); self.assertAlmostEqual(found[b][1], .9, delta=.01); self.assertEqual(found[a][0], 'same'); self.assertIn('at least 90%', text); self.assertIn(f'used your account on {b}:', text); self.assertNotIn('weak sign', text); self.assertIn('weak sign', self.check({a: 100, b: 27.5, c: 55})[1])
+        a, b, c = self.days(20, 5, 11); found, text = self.check({a: 40, b: 100, c: 22}); self.assertEqual(found[b][0], 'elsewhere'); self.assertAlmostEqual(found[b][1], .9, delta=.01); self.assertEqual(found[a][0], 'same'); self.assertIn('at least 90%', text); self.assertIn(f'more than these logs on {b}.', text); self.assertNotIn('weak sign', text); self.assertIn('weak sign', self.check({a: 100, b: 27.5, c: 55})[1])
 
     def test_a_day_that_is_not_in_the_logs(self):
         a, b = self.days(20, 5); other = d.utc_day(self.FIRST + 4 * DAY); found, text = self.check({a: 100, b: 25, other: 30}); self.assertEqual(found[other], ('elsewhere', 1.0)); self.assertIn('all of it', text)
@@ -211,12 +211,21 @@ class Elsewhere(Case):
         """Asked by pshlos46 in openai/codex#68137: two breaks with 16 and 17 points, but the usage page showed almost only the desktop app."""
         used, t = 0, self.FIRST + 2 * HOUR
         for i, added in enumerate([0, 16, 0]): self.codex_log(t + i * DAY, NOW + HOUR, 1, used + 9, frm=used, name=f'b{i}'); self.codex_log(t + i * DAY + 4 * HOUR, NOW + HOUR, 1, used + added + 18, frm=used + added + 9, name=f'c{i}'); used += added + 18
-        here, _ = d.by_day(now=NOW); k = [d.utc_day(self.FIRST + i * DAY) for i in range(3)]; self.assertEqual(sorted(x for x in here if here[x]['breaks']), [k[1]]); self.assertAlmostEqual(here[k[1]]['breaks'][10080], 16, delta=1)
+        here, _ = d.by_day(now=NOW); k = [d.utc_day(self.FIRST + i * DAY) for i in range(3)]; self.assertEqual(sorted(x for x in here if here[x]['breaks']), [k[1]]); self.assertAlmostEqual(here[k[1]]['breaks'][10080][0], 16, delta=1)
         text = self.check({k[0]: 100, k[1]: 100, k[2]: 100})[1]; self.assertIn('of the weekly limit', text); self.assertIn('counted late', text); self.assertNotIn('counted late', self.check({k[0]: 50, k[1]: 100, k[2]: 50})[1])
         self.assertIn(f'{k[1]:%m-%d}=?', d.day_report(here))
 
+    def test_a_break_over_midnight_counts_as_own_use_only_if_both_days_were_checked(self):
+        evening = self.FIRST + DAY + 20 * HOUR; self.codex_log(self.FIRST + 2 * HOUR, NOW + HOUR, 1, 9, name='a'); self.codex_log(evening, NOW + HOUR, 1, 18, frm=9, name='b'); self.codex_log(evening + 10 * HOUR, NOW + HOUR, 1, 43, frm=34, name='c')
+        a, b, c = [d.utc_day(self.FIRST + i * DAY) for i in range(3)]; here, _ = d.by_day(now=NOW); self.assertEqual(here[b]['breaks'][10080][1], [b, c]); self.assertIn(f'({b:%m-%d} to {c:%m-%d})', d.day_report(here)); self.assertIn(f'{c:%m-%d}=?', d.day_report(here))
+        self.assertNotIn('counted late', self.check({a: 50, b: 50})[1]); self.assertNotIn('counted late', self.check({a: 50, b: 50, c: 100})[1]); self.assertIn('counted late', self.check({a: 50, b: 50, c: 50})[1])
+
+    def test_a_day_before_the_last_thirty_is_not_called_use_elsewhere(self):
+        a, b = self.days(20, 5); old = d.utc_day(NOW - 30 * DAY); found, text = self.check({a: 100, b: 25, old: 50}); self.assertEqual(found[old][0], 'too old'); self.assertNotIn('all of it', text); self.assertIn('No sign', text)
+        self.assertEqual(self.check({a: 100, b: 25, d.utc_day(NOW - 29 * DAY): 50})[0][d.utc_day(NOW - 29 * DAY)], ('elsewhere', 1.0))
+
     def test_numbers_from_the_page(self):
-        day = d.datetime.date; self.assertEqual(d.read_page(['12-08=61.5', '2026-12-09=7'], NOW), {day(2026, 12, 8): 61.5, day(2026, 12, 9): 7}); self.assertEqual(list(d.read_page(['12-31=1'], NOW)), [day(2025, 12, 31)])
+        day = d.datetime.date; self.assertEqual(d.read_page(['12-08=61.5', '2026-12-09=7'], NOW), {day(2026, 12, 8): 61.5, day(2026, 12, 9): 7}); self.assertEqual(list(d.read_page(['12-31=1'], NOW)), [day(2025, 12, 31)]); self.assertEqual(d.read_page(['12-08=30%'], NOW), {day(2026, 12, 8): 30})
         for bad in ('12-08', '12-08=?', '13-40=2', '02-30=1', '2027-12-01=1', '12-08=-3', '12-08=1,5'): self.assertRaises(ValueError, d.read_page, [bad], NOW)
 
     def test_command(self):
