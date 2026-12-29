@@ -32,6 +32,7 @@ python3 did_it_shrink.py
 
 - `--share` prints a table without private data, ready for an issue or a post.
 - `--also DIR` adds the logs of another computer. Copy its `.codex` or `.claude` folder to this computer, to any place, and give the path of the copy: `--also ~/laptop/.codex`. If you use two computers and leave this out, your limit looks smaller than it is.
+- `--elsewhere` helps you check whether another device or product used your Codex limit. See [below](#did-something-else-use-it).
 - `--days 90` looks back 90 days. The default is 60. Claude Code itself deletes logs after 30 days, unless you raise `cleanupPeriodDays` in its settings.
 
 Or add it as a plugin, and ask "did my limit shrink?":
@@ -67,13 +68,35 @@ The tool compares a period with the one before it. A period is the time between 
 
 What else makes 1% look smaller: use on another computer or in the chat apps, a change of plan, or a promotion that ended. The tool cannot see these, except for one part: points that are added while Codex gives no reply for an hour or longer. If that is more than 5% of the points in a period, they are left out, and the column "used" says how many came in breaks. If one or two breaks hold most of them, the report names these breaks with their times, so that you can check what else you used then. `--share` leaves the times out. **On some paid plans ChatGPT and Codex share one limit**, so ChatGPT use at the same time as Codex makes Codex look worse. The cleanest comparison is between periods in which you used almost only Codex.
 
+### Did something else use it?
+
+For Codex you can check this, day by day. Codex has a usage page for your whole account, and this tool knows what is in the logs of this computer:
+
+1. Run `python3 did_it_shrink.py --elsewhere`. It lists your use on this computer for each day and names the days worth checking.
+2. In Codex in the terminal, type `/usage`, open "View analytics" and then the tab "Usage". Press `r` for 30 days, and the left arrow for earlier days. Note the usage units of these days.
+3. Give the numbers to the tool: `python3 did_it_shrink.py --elsewhere 12-07=100 12-08=88.21 12-09=70.1 12-10=82.02`
+
+With made-up numbers:
+
+```
+  day (UTC)   credits  usage page  not in these logs  came in a break
+  2026-12-07  212.40   100         nothing
+  2026-12-08  96.30    88.21       at least 49%       17% of the weekly limit
+  2026-12-09  148.90   70.1        nothing
+  2026-12-10  174.20   82.02       nothing
+```
+
+On three days the page shows the same number of units for each credit of work in the logs. On 8 December it shows almost twice as much, so at least 49% of that day happened somewhere else.
+
+Two or more days must agree, or the tool says that it cannot tell. **This is new and was checked on one free account only.** On that account two days fit exactly, both with the same model. If you have a paid plan, please [tell us](https://github.com/pofanghsueh/did-it-shrink/issues/new) whether your days fit. As far as we know, normal ChatGPT chats are not on that page, and it can be up to six hours late. Its days are in UTC.
+
 ## How it works
 
 Tokens do not cost the same. A cached token can cost a twentieth of a new one, and models differ a lot. So the tool counts every reply at the official API price and compares the sum with the percentages in the logs.
 
 The result is one number: what 1% buys. Its range holds every value that fits the readings almost as well as the best one, with a largest error of at most one more percentage point. Percentages are whole numbers and can arrive out of order, so more than one value fits. The range is never narrower than 5% to each side for Codex and 15% for Claude Code, because prices do not explain the percentages perfectly. It is not a statistical confidence interval.
 
-If Codex points were added in breaks, the time before and after each break gets its own starting point. Then use elsewhere during the break does not count as work of Codex. The price for this is a wider range. Points in breaks can also be points that the company counted late. In that case 1% looks a little larger than it is.
+If Codex points were added in breaks, the time before and after each break gets its own starting point. Then use elsewhere during the break does not count as work of Codex. The price for this is a wider range. Points in breaks can also be points that the company counted late. In that case 1% looks larger than it is. `--elsewhere` helps to tell the two apart.
 
 It also counts higher speeds in Codex and the higher price of long Haiku 5.5 prompts. Work through `claude -p` or the Agent SDK uses a Claude limit up 1.8 to 2.9 times as fast, as measured by users in claude-code#97074. Anthropic has not published a factor. The tool counts such work 2.4 times, and the range covers 1.8 to 2.9. If most of your work runs that way in one period and not in the other, expect "Cannot tell yet".
 
@@ -89,6 +112,8 @@ December 2026, on one Mac. The rules were written before each test.
 | Codex: the same with a cut by 30% | Seen in 83% of 90 comparisons with 30% used in each stretch, 29% of 992 with 15% |
 | Codex: real use of 20 to 90 points with 2 to 25 points added in made-up breaks | The true value was in the range in all 480 cases, with no false alarm. Version 0.1.1 had it in 21% and raised a false alarm in 39%. A cut by half was seen in 98 to 100% with 50 points or more of own use, in 40 to 82% with 20 points |
 | Codex: figures that two paying users published in codex#68137, put into made-up logs | 50% less, by hand 52%. 78% less, by hand 78%. This checks the arithmetic, not their logs. |
+| Codex: do the units on the usage page follow the credits in the logs? | On one free account, one day was 8.36% of another on the page and 8.36% in the logs. By raw tokens it would be 5.74%. Two days and one model, so this is a first sign and no proof |
+| Codex: `--elsewhere` on 2,000 made-up accounts of 4 to 10 days, 500 of them with one day that is not complete on the page | No false alarm. Days with 10 to 90% elsewhere were seen in 96 to 99.6% of cases. If page and logs differ by 2% at random, 3.5% of the clean days are false alarms, and 16% if they differ by 3% |
 | Claude Code: value and `claude -p` factor fixed on two days, then checked on new use | **Just missed.** 3.04 points off while 26% was used. Our rule allowed 3.0. That is why it is experimental. |
 
 **These are small tests.** Codex was tested on two free accounts and Claude Code on one Pro account. The stretches overlap, so thousands of comparisons are worth much less than they sound, and nobody knows the rate of false alarms on other plans. If the tool gives a strange answer for yours, please open an issue with the output of `--share`.
