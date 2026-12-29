@@ -171,6 +171,60 @@ class Codex(Case):
         self.assertEqual(self.look()['limits'], []); path = self.codex / 'sessions' / 'rollout-x.jsonl'; path.parent.mkdir(parents=True); path.write_text('{"type":"token_count"\n[1]\n{"payload":null,"type":"turn_context"}\n{"timestamp":"2026-12-20T00:00:00Z","payload":{"type":"token_count","info":null,"rate_limits":null}}\n'); os.utime(path, (NOW, NOW)); self.assertEqual(self.look()['limits'], [])
 
 
+class Elsewhere(Case):
+    """The usage page of Codex against the logs. Its units follow the credit rates: on a real account two days were 100 and 8.36, and their credits 7.35 and 0.61."""
+    FIRST = 1_797_984_000 - 10 * DAY   # midnight in UTC, ten days before the day of NOW
+
+    def days(self, *credits, **k):
+        """One log for each day. `credits` are the credits of the days, from the first one on."""
+        for i, c in enumerate(credits): self.codex_log(self.FIRST + i * DAY + 3 * HOUR, NOW + WEEK, 1, c, name=f'day-{i}', minutes=43200, **k)
+        return [d.utc_day(self.FIRST + i * DAY) for i in range(len(credits))]
+
+    def check(self, page):
+        here, notes = d.by_day(now=NOW); return {k: v for k, v in d.elsewhere(here, page, NOW).items()}, d.day_report(here, page, NOW, notes)
+
+    def test_credits_are_counted_by_day_in_utc(self):
+        days = self.days(20, 5); here, _ = d.by_day(now=NOW); self.assertEqual(sorted(here), days); self.assertAlmostEqual(here[days[0]]['credits'], 20, delta=.1); self.assertAlmostEqual(here[days[1]]['credits'], 5, delta=.1)
+        self.codex_log(NOW - 40 * DAY, NOW + WEEK, 1, 9, name='old', minutes=43200); self.assertEqual(sorted(d.by_day(now=NOW)[0]), days)
+
+    def test_no_use_elsewhere(self):
+        a, b, c = self.days(20, 5, 11); found, text = self.check({a: 100, b: 25, c: 55}); self.assertEqual({v[0] for v in found.values()}, {'same'}); self.assertIn('No sign of other Codex or Work use', text)
+
+    def test_the_share_from_elsewhere_is_found(self):
+        a, b, c = self.days(20, 5, 11); found, text = self.check({a: 40, b: 100, c: 22}); self.assertEqual(found[b][0], 'elsewhere'); self.assertAlmostEqual(found[b][1], .9, delta=.01); self.assertEqual(found[a][0], 'same'); self.assertIn('at least 90%', text); self.assertIn(f'used your account on {b}:', text); self.assertNotIn('weak sign', text); self.assertIn('weak sign', self.check({a: 100, b: 27.5, c: 55})[1])
+
+    def test_a_day_that_is_not_in_the_logs(self):
+        a, b = self.days(20, 5); other = d.utc_day(self.FIRST + 4 * DAY); found, text = self.check({a: 100, b: 25, other: 30}); self.assertEqual(found[other], ('elsewhere', 1.0)); self.assertIn('all of it', text)
+
+    def test_two_days_that_differ_give_no_answer(self):
+        a, b = self.days(20, 5); found, text = self.check({a: 100, b: 60}); self.assertEqual({v[0] for v in found.values()}, {'cannot tell'}); self.assertIn('Cannot tell yet', text); self.assertNotIn('No sign', text)
+
+    def test_a_page_that_is_not_complete_is_no_sign_of_use_elsewhere(self):
+        a, b, c = self.days(20, 5, 11); found, text = self.check({a: 100, b: 10, c: 55}); self.assertEqual([found[k][0] for k in (a, b, c)], ['same', 'less', 'same']); self.assertNotIn('No sign', text); self.assertIn('not complete', text)
+        found, text = self.check({a: 100, b: 0, c: 55}); self.assertEqual(found[b][0], 'absent'); self.assertIn('another account', text); self.assertIn('No sign', text)
+
+    def test_days_that_cannot_be_compared(self):
+        a, b, c = self.days(20, 5, 11); today = d.utc_day(NOW); found, _ = self.check({a: 100, b: .5, c: 55, today: 3}); self.assertEqual(found[b][0], 'too small'); self.assertEqual(found[today][0], 'not final')
+        self.codex_log(self.FIRST + 5 * DAY, NOW + WEEK, 1, 9, model='gpt-99', name='new', minutes=43200); k = d.utc_day(self.FIRST + 5 * DAY); self.assertEqual(self.check({a: 100, c: 55, k: 90})[0][k][0], 'no price')
+
+    def test_points_in_a_break_are_shown_with_their_day(self):
+        """Asked by pshlos46 in openai/codex#68137: two breaks with 16 and 17 points, but the usage page showed almost only the desktop app."""
+        used, t = 0, self.FIRST + 2 * HOUR
+        for i, added in enumerate([0, 16, 0]): self.codex_log(t + i * DAY, NOW + HOUR, 1, used + 9, frm=used, name=f'b{i}'); self.codex_log(t + i * DAY + 4 * HOUR, NOW + HOUR, 1, used + added + 18, frm=used + added + 9, name=f'c{i}'); used += added + 18
+        here, _ = d.by_day(now=NOW); k = [d.utc_day(self.FIRST + i * DAY) for i in range(3)]; self.assertEqual(sorted(x for x in here if here[x]['breaks']), [k[1]]); self.assertAlmostEqual(here[k[1]]['breaks'][10080], 16, delta=1)
+        text = self.check({k[0]: 100, k[1]: 100, k[2]: 100})[1]; self.assertIn('of the weekly limit', text); self.assertIn('counted late', text); self.assertNotIn('counted late', self.check({k[0]: 50, k[1]: 100, k[2]: 50})[1])
+        self.assertIn(f'{k[1]:%m-%d}=?', d.day_report(here))
+
+    def test_numbers_from_the_page(self):
+        day = d.datetime.date; self.assertEqual(d.read_page(['12-08=61.5', '2026-12-09=7'], NOW), {day(2026, 12, 8): 61.5, day(2026, 12, 9): 7}); self.assertEqual(list(d.read_page(['12-31=1'], NOW)), [day(2025, 12, 31)])
+        for bad in ('12-08', '12-08=?', '13-40=2', '02-30=1', '2027-12-01=1', '12-08=-3', '12-08=1,5'): self.assertRaises(ValueError, d.read_page, [bad], NOW)
+
+    def test_command(self):
+        env = dict(os.environ); run = lambda *a: subprocess.run([sys.executable, str(SCRIPT), '--elsewhere', *a], capture_output=True, text=True, env=env)
+        self.assertEqual(run().returncode, 2); now = int(time.time()); self.codex_log(now - 2 * DAY, now + WEEK, 1, 9); os.utime(self.codex / 'sessions' / '2026' / 'rollout-1.jsonl')
+        got = run(); self.assertEqual(got.returncode, 0); self.assertIn('/usage', got.stdout); self.assertIn('=?', got.stdout); self.assertNotIn('secret', got.stdout); bad = run('12-08=?'); self.assertEqual(bad.returncode, 2); self.assertIn('Write it like', bad.stdout)
+
+
 class Claude(Case):
     def test_reached_limits_are_enough(self):
         for week, size in ((3, .4), (1, .4)):

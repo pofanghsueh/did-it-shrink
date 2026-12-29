@@ -8,11 +8,12 @@ Reads the logs that both tools keep on your computer. Sends nothing.
   did_it_shrink.py --json       the same facts as JSON
   did_it_shrink.py --days 90    look further back (default 60)
   did_it_shrink.py --also DIR   add the logs of another computer: a copy of its .codex or .claude folder (can be repeated)
+  did_it_shrink.py --elsewhere  Codex: compare each day with the usage page of your account, to see whether something else used the limit
   did_it_shrink.py --setup      let Claude Code note your limit percentages from now on (--undo to go back)
 
 Exit codes: 0 report printed, 2 no Codex or Claude Code logs with percentages found.
 """
-import argparse, bisect, collections, datetime, glob, json, os, re, shlex, shutil, subprocess, sys, time
+import argparse, bisect, collections, datetime, glob, json, os, re, shlex, shutil, statistics, subprocess, sys, time
 
 # Dollars per million tokens. Claude: input, 5-minute cache write, 1-hour cache write, cache read, output.
 # https://platform.claude.com/docs/en/about-claude/pricing
@@ -42,6 +43,10 @@ BREAK = 3600      # seconds without a reply in Codex. Points that are added in a
 AWAY = .05        # share of the points that may come in breaks before the time before and after a break is measured apart
 MOST = .8         # one or two breaks with this share of the points from all breaks are named, if it is at least
 FEW = 5           # this many points: readings are whole numbers, so one or two points can be rounding
+SAME = .05         # days on which the usage page shows this much more or less for the same work count as equal
+SMALL = .15        # a smaller share of a day from elsewhere is called a weak sign
+TINY = .01         # days with a smaller share of the largest day are too small to compare: the page rounds its numbers
+PAGE_DAYS, PAGE_DELAY = 30, 6 * 3600   # how far the usage page of Codex goes back, and how late it can be
 SLACK = 1.0       # readings are whole numbers and can arrive out of order
 # API prices do not explain the percentages perfectly. The range is never narrower than this share of the result.
 LEAST_ERROR = {'Codex': .05, 'Claude Code': .15}
@@ -277,9 +282,11 @@ def compare(old, new):
     return dict(change=change, verdict='smaller' if change[2] < 0 else 'larger' if change[0] > 0 else 'no large change' if change[0] > -.3 and change[2] < .45 else 'cannot tell')
 
 
+def folders(also): return [f for d in also for f in (d, os.path.join(d, '.codex'), os.path.join(d, '.claude'))]   # the folder itself, or a home folder that holds both
+
+
 def examine(days=60, tools=('codex', 'claude'), now=None, also=()):
-    since = (now or time.time()) - days * 86400; notes, found = [], []
-    also = [f for d in also for f in (d, os.path.join(d, '.codex'), os.path.join(d, '.claude'))]   # the folder itself, or a home folder that holds both
+    since = (now or time.time()) - days * 86400; notes, found = [], []; also = folders(also)
     if 'codex' in tools: found += windows('Codex', read_codex(since, notes, also))
     if 'claude' in tools: found += windows('Claude Code', read_claude(since, notes, also))
     limits = collections.OrderedDict()
@@ -292,6 +299,53 @@ def examine(days=60, tools=('codex', 'claude'), now=None, also=()):
             if usable(p) and not (p['compared'] and p['compared']['verdict'] == 'used elsewhere' and p['compared']['change'][1] < 0): before = p
         out.append(dict(tool=tool, minutes=minutes, plan=plan, periods=ps, latest=next((p for p in reversed(ps) if usable(p)), None)))
     return dict(limits=out, notes=notes, prices_read=PRICES_READ, days=days)
+
+
+# ---------- use elsewhere: the usage page of the account against these logs, day by day ----------
+# The page counts all of the account's Codex and Work use. Its units follow the published credit rates, so without use elsewhere every day has the same number of units for each credit in the logs.
+
+def utc_day(t): return datetime.datetime.fromtimestamp(t, datetime.timezone.utc).date()
+
+
+def by_day(days=60, now=None, also=()):
+    """For each day in UTC the credits in these logs, whether a price is missing, and the points that were added in long breaks."""
+    now = now or time.time(); notes = []; events = read_codex(now - max(days, PAGE_DAYS + 1) * 86400, notes, folders(also)); first = utc_day(now) - datetime.timedelta(days=PAGE_DAYS - 1); out = {}
+    entry = lambda k: out.setdefault(k, dict(credits=0, unknown=False, breaks={}))
+    for e in events:
+        if e['tokens'] and utc_day(e['t']) >= first: x = entry(utc_day(e['t'])); x['credits'] += e['cost'][1] / CREDIT; x['unknown'] |= bool(e['unknown'])
+    for w in windows('Codex', events):
+        for points, a, b in w['breaks']:
+            k = max(utc_day(a), first)
+            while points >= FEW and k <= utc_day(b): x = entry(k)['breaks']; x[w['minutes']] = max(points, x.get(w['minutes'], 0)); k += datetime.timedelta(days=1)
+    return out, notes
+
+
+def read_page(words, now=None):
+    """The numbers from the usage page, given as 12-08=61.5 or 2026-12-08=61.5. A day without a year is the latest one."""
+    today = utc_day(now or time.time()); out = {}
+    for w in words:
+        m = re.fullmatch(r'(?:(\d{4})-)?(\d{1,2})-(\d{1,2})=(\d+(?:\.\d+)?)', w)
+        try: k = m and datetime.date(int(m[1] or today.year), int(m[2]), int(m[3])); k = k.replace(year=k.year - 1) if k and k > today and not m[1] else k
+        except ValueError: k = None
+        if not k or k > today: raise ValueError(w)
+        out[k] = float(m[4])
+    return out
+
+
+def elsewhere(here, page, now=None):
+    """What each day of the page says about use outside these logs. Such use can only add units. So the lowest number of units per credit that two or more days share is taken as that of a day without it."""
+    now = now or time.time(); most = max(page.values(), default=0); out, ratio = {}, {}
+    for k, units in page.items():
+        x = here.get(k, dict(credits=0, unknown=False)); end = datetime.datetime.combine(k, datetime.time(), datetime.timezone.utc).timestamp() + 86400
+        if end + PAGE_DELAY > now: out[k] = ('not final', None)
+        elif x['unknown']: out[k] = ('no price', None)
+        elif units < TINY * most and units: out[k] = ('too small', None)
+        elif not x['credits']: out[k] = ('elsewhere', 1.0) if units else ('same', 0)
+        elif not units: out[k] = ('absent', None)
+        else: ratio[k] = units / x['credits']
+    order = sorted(ratio.values()); low = next((a for a, b in zip(order, order[1:]) if b <= a * (1 + SAME)), None); base = low and statistics.median(r for r in order if low <= r <= low * (1 + SAME))
+    for k, r in ratio.items(): out[k] = ('cannot tell', None) if not base else ('elsewhere', 1 - base / r) if r > base * (1 + SAME) else ('less', None) if r < base * (1 - SAME) else ('same', 0)
+    return dict(sorted(out.items()))
 
 
 # ---------- words ----------
@@ -332,7 +386,7 @@ def few_text(limit, times, last=8):
     out = []
     for p in limit['periods'][-last:]:
         top = few(p['breaks'])
-        if top: out.append(f'Since {day(p["start"])}, {sum(b[0] for b in top):.0f} of the {p["away"]:.0f}% in breaks came in only {len(top)} of {len(p["breaks"])} breaks' + (': ' + ' and '.join(f'{b[0]:.0f}% between {clock(b[1])} and {clock(b[2])}' for b in top) + '. What else did you use then?' if times else '.'))
+        if top: out.append(f'Since {day(p["start"])}, {sum(b[0] for b in top):.0f} of the {p["away"]:.0f}% in breaks came in only {len(top)} of {len(p["breaks"])} breaks' + (': ' + ' and '.join(f'{b[0]:.0f}% between {clock(b[1])} and {clock(b[2])}' for b in top) + '. What else did you use then? --elsewhere helps to find out.' if times else '.'))
     return out
 
 
@@ -365,6 +419,36 @@ def share(s):
     if any(p['away'] for l in s['limits'] for p in l['periods'][-8:]): out += [AWAY_NOTE, '']
     out += [CAREFUL + (' ' + HEADLESS_NOTE if any('claude -p' in r for r in out) else ''), '', f'Measured with [did-it-shrink](https://github.com/pofanghsueh/did-it-shrink), prices read {s["prices_read"]}.']
     return '\n'.join(out)
+
+
+HOW = ('To see whether something else used your limit, compare this with your account. In Codex in the terminal, type /usage, open "View analytics" and then the tab "Usage". Press r for 30 days, and the left arrow for earlier days. '
+       'The page then shows the usage units of one day. Note them for the day you wonder about and for at least three other days with much work, and run:\n\n  python3 did_it_shrink.py --elsewhere {}\n\nwith your numbers in place of the question marks. The days on that page are in UTC too, and the last six hours can be missing.')
+SAYS = {'same': 'nothing', 'absent': 'not on the page', 'less': 'page shows less', 'not final': 'page not final yet', 'no price': 'no price for a model', 'too small': 'too little use', 'cannot tell': 'cannot tell'}
+
+
+def day_report(here, page=None, now=None, notes=()):
+    """The table for --elsewhere, and what it means."""
+    found = elsewhere(here, page, now) if page else {}; most = max((x['credits'] for x in here.values()), default=0); body = []
+    for k in sorted(set(here) | set(page or ())):
+        x = here.get(k, dict(credits=0, unknown=False, breaks={})); what, part = found.get(k, (None, None))
+        body.append([str(k), f'{x["credits"]:,.2f}' + ('+' if x['unknown'] else '')] + ([f'{page[k]:g}' if k in page else '', '' if not what else SAYS.get(what) or ('all of it' if part == 1 else f'at least {part:.0%}')] if page else [f'{100 * x["credits"] / most:.2f}' if most else '-'])
+                    + [', '.join(f'{p:.0f}% of the {limit_name(m)}' for m, p in sorted(x['breaks'].items()))])
+    head = ['day (UTC)', 'credits'] + (['usage page', 'not in these logs'] if page else ['largest day = 100']) + ['came in a break']
+    if not any(r[-1] for r in body): head, body = head[:-1], [r[:-1] for r in body]
+    wide = [max(len(r[i]) for r in [head] + body) for i in range(len(head))]; out = ['Codex use in the logs of this computer', ''] + ['  ' + '  '.join(c.ljust(w) for c, w in zip(r, wide)).rstrip() for r in [head] + body] + ['']
+    named = lambda what: [k for k, v in found.items() if v[0] == what]; days = lambda ks: ', '.join(map(str, ks))
+    if not page:
+        large = sorted((k for k in here if here[k]['credits']), key=lambda k: -here[k]['credits']); some = sorted({*[k for k in large if here[k]['breaks']][:3], *[k for k in large if not here[k]['breaks']][:4]}); return '\n'.join(out + [HOW.format(' '.join(f'{k:%m-%d}=?' for k in some) or '12-08=?')] + list(notes))
+    if named('elsewhere'):
+        out.append(f'Something outside these logs used your account on {days(named("elsewhere"))}: another computer, Work in ChatGPT or a cloud task. Then these days say little about the size of your limit. The usage page can show more: press g until it says Surface.')
+        if any(found[k][1] < SMALL for k in named('elsewhere')): out.append(f'A share below {SMALL:.0%} is a weak sign. The page and these logs can differ a little for other reasons.')
+    elif named('same') and not named('less'): out.append(f'No sign of other Codex or Work use on {days(named("same"))}. The page shows the same number of units for each credit in these logs.')
+    late = [k for k in named('same') if here.get(k, {}).get('breaks')]
+    if late and not named('less'): out.append(f'On {days(late)}, points came in a break although these logs hold all of the Codex and Work use. So they were probably counted late or at a higher rate, or came from normal ChatGPT chats, if your plan counts these too. If they were counted late, 1% is smaller there than this tool says, because it leaves them out.')
+    if named('less'): out.append(f'On {days(named("less"))} the page shows less than on other days for the same work. Either the page is not complete, or the logs hold a second account, or it is the other days that had use elsewhere. More days make this clearer.')
+    if named('absent'): out.append(f'On {days(named("absent"))} the page shows nothing. The work in these logs then belongs to another account, or the page is not complete.')
+    if named('cannot tell'): out.append('Cannot tell yet: no two days have the same number of units for each credit. Add more days with much work.')
+    return '\n'.join(out + ['As far as we know, normal ChatGPT chats are not on that page. Use elsewhere that is the same share of every day cannot be seen.'] + list(notes))
 
 
 # ---------- noting Claude Code's percentages ----------
@@ -422,12 +506,17 @@ def main(argv=None):
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument('--share', action='store_true', help='a table to paste into an issue'); a.add_argument('--json', action='store_true'); a.add_argument('--days', type=int, default=60)
     a.add_argument('--also', action='append', default=[], metavar='DIR', help='logs of another computer')
+    a.add_argument('--elsewhere', nargs='*', metavar='DAY=UNITS', help='Codex: compare days with the usage page of your account, for example 12-08=61.5 12-09=40')
     a.add_argument('--tool', choices=('codex', 'claude'), help='only this tool'); a.add_argument('--setup', action='store_true'); a.add_argument('--undo', action='store_true'); a.add_argument('--status-line', nargs='?', const='', help=argparse.SUPPRESS)
     o = a.parse_args(argv)
     if o.status_line is not None: return status_line(o.status_line)
     if o.setup or o.undo: print(setup(o.setup)); return 0
     for folder in o.also:
         if not os.path.isdir(folder): print('No such folder: ' + folder); return 2
+    if o.elsewhere is not None:
+        try: page = read_page(o.elsewhere)
+        except ValueError as e: print(f'Not a day with its usage units: {e}. Write it like 12-08=61.5'); return 2
+        here, notes = by_day(o.days, also=o.also); print(day_report(here, page, notes=notes) if here else 'No Codex logs of the last 30 days found.'); return 0 if here else 2
     s = examine(o.days, (o.tool,) if o.tool else ('codex', 'claude'), also=o.also)
     print(json.dumps(s, indent=1) if o.json else share(s) if o.share else report(s))
     return 0 if s['limits'] else 2
