@@ -88,7 +88,7 @@ With made-up numbers:
 
 On three days the page shows the same number of units for each credit of work in the logs. On 8 December it shows almost twice as much, so at least 49% of that day happened somewhere else.
 
-Two or more days must agree, or the tool says that it cannot tell. **This is new and was checked on one free account only.** On that account two days fit exactly, both with the same model. If you have a paid plan, please [tell us](https://github.com/pofanghsueh/did-it-shrink/issues/new) whether your days fit. As far as we know, normal ChatGPT chats are not on that page, and it can be up to six hours late. Its days are in UTC.
+Two or more days must agree, or the tool says that it cannot tell. **This is new and was checked on one free account only.** On that account three days fit exactly, with two models. If you have a paid plan, please [tell us](https://github.com/pofanghsueh/did-it-shrink/issues/new) whether your days fit. As far as we know, normal ChatGPT chats are not on that page, and it can be up to six hours late. Its days are in UTC.
 
 ## How it works
 
@@ -112,7 +112,7 @@ December 2026, on one Mac. The rules were written before each test.
 | Codex: the same with a cut by 30% | Seen in 83% of 90 comparisons with 30% used in each stretch, 29% of 992 with 15% |
 | Codex: real use of 20 to 90 points with 2 to 25 points added in made-up breaks | The true value was in the range in all 480 cases, with no false alarm. Version 0.1.1 had it in 21% and raised a false alarm in 39%. A cut by half was seen in 98 to 100% with 50 points or more of own use, in 40 to 82% with 20 points |
 | Codex: figures that two paying users published in codex#68137, put into made-up logs | 50% less, by hand 52%. 78% less, by hand 78%. This checks the arithmetic, not their logs. |
-| Codex: do the units on the usage page follow the credits in the logs? | On one free account, one day was 8.36% of another on the page and 8.36% in the logs. By raw tokens it would be 5.74%. Two days and one model, so this is a first sign and no proof |
+| Codex: do the units on the usage page follow the credits in the logs? | On one free account, one day was 8.36% of another on the page and 8.36% in the logs. By raw tokens it would be 5.74%. For a third day, with another model, we wrote down 1.06% before the page showed it, and the page then showed 1.06%. By raw tokens it would be 0.13%. Three days and two models on one account, so this is a good sign and no proof |
 | Codex: `--elsewhere` on 2,000 made-up accounts of 4 to 10 days, 500 of them with one day that is not complete on the page | No false alarm. Days with 10 to 90% elsewhere were seen in 96 to 99.6% of cases. If page and logs differ by 2% at random, 3.5% of the clean days are false alarms, and 16% if they differ by 3% |
 | Claude Code: value and `claude -p` factor fixed on two days, then checked on new use | **Just missed.** 3.04 points off while 26% was used. Our rule allowed 3.0. That is why it is experimental. |
 
